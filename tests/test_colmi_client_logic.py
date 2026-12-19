@@ -1,5 +1,6 @@
 import sys
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
+from types import SimpleNamespace
 
 # Mocking modules that might not be present
 sys.modules["homeassistant"] = MagicMock()
@@ -8,7 +9,9 @@ sys.modules["homeassistant.const"] = MagicMock()
 sys.modules["homeassistant.helpers"] = MagicMock()
 sys.modules["homeassistant.core"] = MagicMock()
 sys.modules["homeassistant.exceptions"] = MagicMock()
-sys.modules["homeassistant.helpers.update_coordinator"] = MagicMock()
+sys.modules["homeassistant.helpers.update_coordinator"] = SimpleNamespace(
+    DataUpdateCoordinator=object, UpdateFailed=RuntimeError
+)
 sys.modules["homeassistant.components"] = MagicMock()
 sys.modules["homeassistant.components.bluetooth"] = MagicMock()
 sys.modules["bleak"] = MagicMock()
@@ -16,6 +19,7 @@ sys.modules["bleak.exc"] = MagicMock()
 sys.modules["bleak_retry_connector"] = MagicMock()
 
 import unittest
+from custom_components.colmi_r09 import coordinator
 # Import from colmi_client directly to avoid importing __init__.py which imports coordinator
 from custom_components.colmi_r09.colmi_client import ColmiRingClient, MeasurementState
 from custom_components.colmi_r09.const import (
@@ -105,6 +109,40 @@ class TestColmiClientLogic(unittest.TestCase):
         # Should not have updated state
         self.assertEqual(self.client._current_realtime_state.observation_count, 0)
         self.assertEqual(self.client._current_realtime_state.last_update, initial_update_time)
+
+class TestPolling(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.poller = SimpleNamespace(
+            hass=object(), _address="AA", _ring_name="R09", connected=True
+        )
+        self.bluetooth = self.enterContext(patch.object(coordinator, "bluetooth"))
+        self.bluetooth.async_last_service_info.return_value.advertisement.rssi = -55
+        self.collect = self.enterContext(
+            patch.object(ColmiRingClient, "collect_all_data", new_callable=AsyncMock)
+        )
+
+    async def poll(self):
+        return await coordinator.ColmiDataUpdateCoordinator._async_update_data(self.poller)
+
+    async def test_no_adapter(self):
+        self.bluetooth.async_ble_device_from_address.return_value = None
+        with self.assertRaises(RuntimeError):
+            await self.poll()
+        self.assertFalse(self.poller.connected)
+        self.collect.assert_not_awaited()
+
+    async def test_signal_alone_is_not_success(self):
+        for connected in (True, False):
+            self.collect.return_value = connected, {"battery": None}
+            with self.assertRaises(RuntimeError):
+                await self.poll()
+            self.assertFalse(self.poller.connected)
+
+    async def test_zero_battery_is_valid(self):
+        self.collect.return_value = True, {"battery": 0}
+        self.assertEqual(await self.poll(), {"battery": 0, "rssi": -55})
+        self.assertTrue(self.poller.connected)
+
 
 if __name__ == "__main__":
     unittest.main()

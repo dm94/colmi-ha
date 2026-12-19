@@ -14,33 +14,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .colmi_client import ColmiRingClient
-from .const import (
-    DOMAIN,
-    KEY_BATTERY,
-    KEY_HEART_RATE,
-    KEY_HRV,
-    KEY_SPO2,
-    KEY_STRESS,
-    KEY_TEMPERATURE,
-    KEY_BP_SYSTOLIC,
-    KEY_BP_DIASTOLIC,
-    KEY_RSSI,
-)
+from .const import DOMAIN, KEY_RSSI
 
 _LOGGER = logging.getLogger(__name__)
-
-# The empty/default data dict — all sensors start as None until first poll
-EMPTY_DATA: dict[str, Any] = {
-    KEY_BATTERY: None,
-    KEY_HEART_RATE: None,
-    KEY_SPO2: None,
-    KEY_TEMPERATURE: None,
-    KEY_HRV: None,
-    KEY_STRESS: None,
-    KEY_BP_SYSTOLIC: None,
-    KEY_BP_DIASTOLIC: None,
-    KEY_RSSI: None,
-}
 
 
 class ColmiDataUpdateCoordinator(DataUpdateCoordinator):
@@ -75,6 +51,7 @@ class ColmiDataUpdateCoordinator(DataUpdateCoordinator):
         """
         _LOGGER.debug("Starting Colmi R09 data update for %s (%s)", self._ring_name, self._address)
 
+        self.connected = False
         # Resolve the current BLE device object (may roam between adapters)
         service_info = bluetooth.async_last_service_info(self.hass, self._address, connectable=True)
         if service_info is None:
@@ -83,7 +60,9 @@ class ColmiDataUpdateCoordinator(DataUpdateCoordinator):
                 "Make sure the ring is within Bluetooth range."
             )
 
-        ble_device = service_info.device
+        ble_device = bluetooth.async_ble_device_from_address(self.hass, self._address, connectable=True)
+        if ble_device is None:
+            raise UpdateFailed(f"No Bluetooth adapter can connect to {self._address}")
         client = ColmiRingClient(ble_device)
         rssi = service_info.advertisement.rssi
 
@@ -92,14 +71,9 @@ class ColmiDataUpdateCoordinator(DataUpdateCoordinator):
         except Exception as err:
             raise UpdateFailed(f"Error communicating with Colmi R09: {err}") from err
 
-        # If we never connected, do not overwrite sensor values that require connection;
-        # only update RSSI (from the advertisement, no connection needed).
-        self.connected = connected
-        if not connected:
-            data = dict(self.data) if self.data else dict(EMPTY_DATA)
-            data[KEY_RSSI] = rssi
-            _LOGGER.debug("Colmi R09 update (no connection): only RSSI updated to %s", rssi)
-        else:
-            data[KEY_RSSI] = rssi
-            _LOGGER.debug("Colmi R09 data update complete: %s", data)
+        if not connected or not any(value is not None for value in data.values()):
+            raise UpdateFailed(f"No readings from {self._address} (RSSI {rssi} dBm)")
+
+        self.connected = True
+        data[KEY_RSSI] = rssi
         return data

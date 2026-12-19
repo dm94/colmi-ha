@@ -53,9 +53,20 @@ The integration exposes the following sensors:
    - You can find the MAC address using a BLE scanner app (e.g. nRF Connect)
    - The device name looks like `R09_xxxx`
 
+## Check the connection before installation
+
+Disconnect QRing and keep the ring near the Bluetooth adapter. From the repository root, run the following with the address of your ring:
+
+```sh
+python -m pip install bleak
+python probe_ring.py AA:BB:CC:DD:EE:FF
+```
+
+The probe requests only the battery. A name and signal strength confirm discovery. A timeout before “Requesting battery” means the computer could not open the Bluetooth connection, discover services or enable notifications. A battery percentage confirms two-way communication on that computer. Home Assistant needs its own adapter or a proxy with active connections enabled within range of the ring.
+
 ## Polling Interval
 
-Each polling cycle connects to the ring sequentially to measure every metric. This takes approximately **5–8 minutes** due to the ring's measurement process. The default polling interval is **10 minutes** — changing it to less than 5 minutes is not recommended as it may drain the ring battery quickly.
+Each polling cycle uses one connection and measures metrics sequentially. This can take several minutes. The default interval is **15 minutes**. A cycle without any readings marks the sensors unavailable and the connection indicator off.
 
 You can change the interval in **Settings → Devices & Integrations → Colmi R09 → Configure**.
 
